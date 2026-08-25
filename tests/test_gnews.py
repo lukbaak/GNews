@@ -1,5 +1,9 @@
 import unittest
+from unittest.mock import ANY, Mock, patch
+
 from gnews import GNews
+from gnews.exceptions import InvalidConfigError
+
 
 class TestGNews(unittest.TestCase):
     def setUp(self):
@@ -31,10 +35,10 @@ class TestGNews(unittest.TestCase):
         location = "India"
         news_articles = self.gnews.get_news_by_location(location)
         self.assertTrue(isinstance(news_articles, list))
-    # Instead of forcing non-empty results (network-dependent), just check structure
+        # Instead of forcing non-empty results (network-dependent), just check structure
         if news_articles:
-            self.assertIn('title', news_articles[0])
-            self.assertIn('url', news_articles[0])
+            self.assertIn("title", news_articles[0])
+            self.assertIn("url", news_articles[0])
 
     def test_get_news_by_site_valid(self):
         site = "cnn.com"
@@ -59,11 +63,48 @@ class TestGNews(unittest.TestCase):
         # Verify the result respects the maximum result cap
         self.assertTrue(isinstance(news_articles, list))
         self.assertTrue(len(news_articles) > 0)
-        self.assertTrue(len(news_articles) <= 150, "Should fetch no more than max_results")
+        self.assertTrue(
+            len(news_articles) <= 150, "Should fetch no more than max_results"
+        )
 
         # Ensure no duplicates in the results
-        urls = [article['url'] for article in news_articles]
-        self.assertEqual(len(urls), len(set(urls)), "No duplicate articles should be fetched")
+        urls = [article["url"] for article in news_articles]
+        self.assertEqual(
+            len(urls), len(set(urls)), "No duplicate articles should be fetched"
+        )
+
+    def test_request_timeout_must_be_positive(self):
+        with self.assertRaises(InvalidConfigError):
+            GNews(request_timeout=0)
+
+    @patch("gnews.gnews.requests.get")
+    def test_request_timeout_fetches_feed_with_requests(self, get):
+        get.return_value = Mock(
+            status_code=200,
+            content=b"<?xml version='1.0'?><rss><channel></channel></rss>",
+        )
+        gnews = GNews(
+            request_timeout=12,
+            proxy={"https": "http://proxy.example:8080"},
+        )
+
+        feed = gnews._fetch_feed("https://news.google.com/rss")
+
+        get.assert_called_once_with(
+            "https://news.google.com/rss",
+            headers={"User-Agent": ANY},
+            proxies={"https": "http://proxy.example:8080"},
+            timeout=12,
+        )
+        self.assertEqual(feed.status, 200)
+
+    @patch("gnews.gnews.requests.get")
+    @patch("gnews.gnews.feedparser.parse")
+    def test_default_fetch_preserves_feedparser_transport(self, parse, get):
+        GNews()._fetch_feed("https://news.google.com/rss")
+
+        parse.assert_called_once_with("https://news.google.com/rss", agent=ANY)
+        get.assert_not_called()
 
     def test_get_full_article(self):
         pass
@@ -74,5 +115,6 @@ class TestGNews(unittest.TestCase):
         # self.assertTrue(hasattr(article, 'title'))
         # self.assertTrue(hasattr(article, 'text'))
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     unittest.main()
